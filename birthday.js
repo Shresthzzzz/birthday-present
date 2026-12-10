@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    HAPPY BIRTHDAY — a birthday film in four acts
    Vanilla canvas 2D for the tree + GSAP for the orchestration.
 
@@ -247,11 +247,18 @@ function buildScene(){
   buildHeartPoly();
 
   const wide = W / H > 1.2;
-  cx = W * (wide ? 0.57 : 0.5);
-  cy = H * (wide ? 0.37 : 0.38);
-  ry = Math.min(H * (wide ? 0.33 : 0.33), W * 0.34);
+  const compactH = H < 540;
+  if (wide){
+    cx = W * (compactH ? 0.68 : 0.64);
+    cy = H * (compactH ? 0.47 : 0.415);
+    ry = Math.min(H * (compactH ? 0.33 : 0.31), W * 0.27);
+  } else {
+    cx = W * 0.5;
+    cy = H * (H < 720 ? 0.268 : 0.26);
+    ry = Math.min(H * (H < 720 ? 0.158 : 0.188), W * 0.345);
+  }
   rx = ry * 1.16;
-  groundY = H * 0.93;
+  groundY = H * 0.94;
 
   bgGrad = ctx.createLinearGradient(0, 0, 0, H);
   bgGrad.addColorStop(0, '#fff3e9');
@@ -475,7 +482,10 @@ function drawRested(){
   for (const r of rested) drawSprite(SPR.crisp[r.idx], r.x, r.y, r.box, r.rot, r.a);
 }
 
-function showWish(on){ wishEl.classList.toggle('is-in', on); }
+function showWish(on){
+  wishEl.classList.toggle('is-in', on);
+  wishEl.setAttribute('aria-hidden', on ? 'false' : 'true');
+}
 
 /* the tree's own rAF: plays once from treeStart(), then holds, living */
 let treeStartT = 0, treeLastT = 0, treeRAF = 0, lastPetal = 0, replayArmed = false;
@@ -587,11 +597,16 @@ function applyNock(){
 }
 
 function refreshRig(){
-  // the grip is anchored here, and the heart sits at its layout centre (33% down,
-  // centred) — using the layout point, not a live rect, keeps the aim steady even
-  // while the heart is scaling in.
-  const gripX = W * 0.24, gripY = H * 0.76;
-  const heartX = W * 0.5, heartY = H * 0.33;
+  // the grip is anchored here, and the heart sits at targetWrap's layout centre
+  // — using the un-animated wrap keeps the aim steady while the heart scales in.
+  const portraitMobile = W <= 768 && W < H;
+  const shortLandscape = H < 540 && W > H;
+  const gripX = W * (portraitMobile ? 0.28 : shortLandscape ? 0.22 : 0.24);
+  const gripY = H * (portraitMobile ? 0.72 : shortLandscape ? 0.77 : 0.76);
+  const twR = target.parentElement.getBoundingClientRect();
+  const hr  = hero.getBoundingClientRect();
+  const heartX = twR.width ? (twR.left - hr.left + twR.width / 2) : W * 0.5;
+  const heartY = twR.height ? (twR.top - hr.top + twR.height / 2) : H * 0.33;
   // rotation so local "up" (0,-1) maps to the grip→heart direction
   const aimRad = Math.atan2(heartX - gripX, gripY - heartY);
   pullUX = -Math.sin(aimRad); pullUY = Math.cos(aimRad);  // opposite of aim = pull-back
@@ -619,7 +634,7 @@ function refreshRig(){
   archery.style.top  = (gripY - gripLY) + 'px';
   gsap.set(archery, { transformOrigin: `${gripLX}px ${gripLY}px`, rotation: aimRad * 180 / Math.PI });
   gsap.set(arrow, { x: arrowBaseX, y: arrowBaseY });
-  maxDraw = Math.min(bR.height * 0.72, H * 0.16, 132);
+  maxDraw = clamp(Math.min(bR.height * (portraitMobile ? 0.92 : 0.76), H * 0.16, 132), 54, 132);
   curDraw = 0;
 }
 
@@ -670,7 +685,8 @@ function burstHearts(){
   hero.appendChild(frag);
   nodes.forEach(({ el, heart }) => {
     const ang = rand(-Math.PI, 0);                       // fan upward + out
-    const dist = rand(heart ? 70 : 40, heart ? 190 : 120);
+    const spreadScale = Math.min(1, Math.max(0.68, W / 420));
+    const dist = rand(heart ? 70 : 40, heart ? 190 : 120) * spreadScale;
     gsap.to(el, {
       x: Math.cos(ang) * dist, y: Math.sin(ang) * dist - rand(10, 50),
       rotation: rand(-120, 120), scale: heart ? rand(0.7, 1.2) : rand(0.4, 1),
@@ -800,11 +816,12 @@ function buildFilm(m){
 }
 
 /* --- draw / release interaction -------------------------------------------- */
-let played = false, drawing = false, startPX = 0, startPY = 0, startDraw = 0;
+let played = false, autoFiring = false, drawing = false, startPX = 0, startPY = 0, startDraw = 0, maxSeenDraw = 0, downTime = 0;
 
 function fire(){
   if (played) return;
   played = true;
+  autoFiring = false;
   drawing = false;
   stopBeat();
   cue('release'); cue('whoosh');
@@ -818,7 +835,8 @@ function springBack(){
 }
 
 function autoFire(){
-  if (played) return;
+  if (played || autoFiring) return;
+  autoFiring = true;
   recT0 = performance.now(); cue('draw');       // t=0 of the soundtrack
   gsap.to({ d: curDraw }, {
     d: maxDraw * 0.94, duration: 0.62, ease: 'power2.inOut',
@@ -828,10 +846,11 @@ function autoFire(){
 }
 
 archery.addEventListener('pointerdown', (e) => {
-  if (played) return;
+  if (played || autoFiring) return;
   drawing = true;
   try { archery.setPointerCapture(e.pointerId); } catch (_) {}
   startPX = e.clientX; startPY = e.clientY; startDraw = curDraw;
+  maxSeenDraw = curDraw; downTime = performance.now();
   e.preventDefault();
 });
 archery.addEventListener('pointermove', (e) => {
@@ -840,16 +859,19 @@ archery.addEventListener('pointermove', (e) => {
   // (down + away from the heart) draws the string — on any shot angle.
   const proj = (e.clientX - startPX) * pullUX + (e.clientY - startPY) * pullUY;
   setDraw(startDraw + proj);
+  if (curDraw > maxSeenDraw) maxSeenDraw = curDraw;
 });
 function endDraw(){
   if (!drawing) return;
   drawing = false;
-  if (curDraw > maxDraw * 0.26) fire(); else springBack();
+  if (curDraw > maxDraw * 0.24) fire();
+  else if (maxSeenDraw < 6 && performance.now() - downTime < 280) autoFire();
+  else springBack();
 }
 archery.addEventListener('pointerup', endDraw);
 archery.addEventListener('pointercancel', endDraw);
 archery.addEventListener('keydown', (e) => {
-  if (played) return;
+  if (played || autoFiring) return;
   if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); autoFire(); }
 });
 
@@ -887,7 +909,7 @@ function resetAll(){
   gsap.set([flood, bloom], { autoAlpha: 0 });
   gsap.set(field, { autoAlpha: 0 });
   gsap.set(arrow, { opacity: 1, scaleY: 1 });
-  played = false;
+  played = false; autoFiring = false;
   enter();
 }
 
